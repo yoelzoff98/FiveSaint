@@ -1404,6 +1404,7 @@ export async function getPaginatedOrders(params: PaginationParams & { saleChanne
       status,
       total_amount,
       created_at,
+      accepted_at,
       client_id,
       seller_id,
       distributor_id,

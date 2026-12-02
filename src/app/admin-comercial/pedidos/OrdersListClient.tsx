@@ -18,6 +18,7 @@ interface Order {
   manufacturing_orders?: { status: string }[];
   total_amount: number;
   created_at: string;
+  accepted_at?: string | null;
   sale_channel?: string | null;
   order_type?: string | null;
   clients: { name: string; company_name: string | null; status?: string } | null;
@@ -143,7 +144,7 @@ export function OrdersListClient({
 
       const matchesSearch = clientName.includes(term) || companyName.includes(term) || orderNum.includes(term);
       const matchesStatus = statusFilter === "all" || (statusFilter === "pending" ? orderWorkflowStage(o) === "preparation" : statusFilter === "processing" ? orderWorkflowStage(o) === "production" : o.status === statusFilter);
-      const matchesDate = passesDateFilter(o.created_at);
+      const matchesDate = passesDateFilter(o.accepted_at || o.created_at);
 
       return matchesSearch && matchesStatus && matchesDate;
     });
@@ -337,7 +338,7 @@ export function OrdersListClient({
               <tbody className="divide-y divide-stone-100 text-stone-800">
                 {activeTab === "factory" ? (
                   (paginatedList as Order[]).map((o) => {
-                    const date = new Date(o.created_at);
+                    const date = new Date(o.accepted_at || o.created_at);
                     return (
                       <tr key={o.id} className="hover:bg-stone-50/60 transition-colors">
                         <td className="px-4 py-3 font-bold text-stone-900">
@@ -352,7 +353,7 @@ export function OrdersListClient({
                         <td className="px-4 py-3 text-stone-600">
                           <div className="flex items-center gap-1">
                             <Calendar className="w-3.5 h-3.5 text-stone-400" />
-                            <span>{date.toLocaleDateString("es-AR")}</span>
+                            <span>{date.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}</span>
                           </div>
                         </td>
                         {isAdmin && (
@@ -414,7 +415,7 @@ export function OrdersListClient({
                         <td className="px-4 py-3 text-stone-600">
                           <div className="flex items-center gap-1">
                             <Calendar className="w-3.5 h-3.5 text-stone-400" />
-                            <span>{date.toLocaleDateString("es-AR")}</span>
+                            <span>{date.toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}</span>
                           </div>
                         </td>
                         {isAdmin && (

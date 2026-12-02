@@ -1,11 +1,12 @@
 "use client";
 import { useEffect, useState, useRef, useId } from "react";
+import { commercialNotificationMessage } from "@/lib/commercial-notifications";
 import { Bell } from "lucide-react";
 import Link from "next/link";
 import { createSupabaseBrowserClient } from "@/lib/supabase/browser";
 import {
   getRequestNotifications,
-  markRequestNotificationRead,
+  markRequestNotificationsRead,
 } from "@/lib/supabase/order-requests";
 
 type CommercialNotification = {
@@ -14,6 +15,7 @@ type CommercialNotification = {
   title: string;
   message: string;
   is_read: boolean;
+  orders?: { total_amount: number } | null;
 };
 
 export function OrderRequestNotifications({
@@ -52,9 +54,10 @@ export function OrderRequestNotifications({
     const refresh = async () => {
       const { data, error: fetchError } = await db
         .from("notifications")
-        .select("id,order_id,title,message,is_read")
+        .select("id,order_id,title,message,is_read,orders(total_amount)")
         .order("created_at", { ascending: false })
-        .limit(10);
+        .limit(10)
+        .returns<CommercialNotification[]>();
       if (alive && data && !fetchError) setCommercial(data);
     };
     void refresh();
@@ -153,6 +156,36 @@ export function OrderRequestNotifications({
       if (channel) void db.removeChannel(channel);
     };
   }, []);
+  const marking = useRef(false);
+  useEffect(() => {
+    if (!open || marking.current) return;
+    const requestIds = feed?.data.filter(item => !item.is_read).map(item => item.id) || [];
+    const commercialIds = commercial.filter(item => !item.is_read).map(item => item.id);
+    if (!requestIds.length && !commercialIds.length) return;
+    marking.current = true;
+    void (async () => {
+      try {
+        await Promise.all([
+          requestIds.length ? markRequestNotificationsRead(requestIds).then(() => {
+            setFeed(previous => previous ? {...previous,
+              count: Math.max(0, previous.count - requestIds.length),
+              data: previous.data.map(item => requestIds.includes(item.id) ? {...item, is_read: true} : item),
+            } : previous);
+          }) : Promise.resolve(),
+          commercialIds.length ? (async () => {
+            const {error: readError} = await createSupabaseBrowserClient()
+              .from("notifications").update({is_read: true}).in("id", commercialIds);
+            if (readError) throw readError;
+            setCommercial(previous => previous.map(item => commercialIds.includes(item.id) ? {...item, is_read: true} : item));
+          })() : Promise.resolve(),
+        ]);
+      } catch {
+        setError("No se pudieron marcar los avisos como leídos. Volvé a abrir la campana para reintentar.");
+      } finally {
+        marking.current = false;
+      }
+    })();
+  }, [open, feed, commercial]);
   const unreadCount =
     (feed?.count || 0) + commercial.filter((item) => !item.is_read).length;
   return (
@@ -215,26 +248,7 @@ export function OrderRequestNotifications({
           {feed?.data.map((notification) => (
             <div key={notification.id} className="border-b py-2 text-sm">
               <Link
-                onClick={() => {
-                  void markRequestNotificationRead(notification.id)
-                    .then(() =>
-                      setFeed((previous) =>
-                        previous
-                          ? {
-                              ...previous,
-                              count: Math.max(0, previous.count - 1),
-                              data: previous.data.filter(
-                                (item) => item.id !== notification.id,
-                              ),
-                            }
-                          : previous,
-                      ),
-                    )
-                    .catch(() =>
-                      setError("No se pudo marcar el aviso como leído."),
-                    );
-                  setOpen(false);
-                }}
+                onClick={() => setOpen(false)}
                 href={
                   feed.isAdministration
                     ? `/administracion/solicitudes/${notification.request_id}`
@@ -255,30 +269,10 @@ export function OrderRequestNotifications({
                   : "/admin-comercial/pedidos"
               }
               className={`block border-b py-2 text-sm ${notification.is_read ? "text-stone-500" : "bg-orange-50"}`}
-              onClick={() => {
-                setOpen(false);
-                if (notification.is_read) return;
-                void createSupabaseBrowserClient()
-                  .from("notifications")
-                  .update({ is_read: true })
-                  .eq("id", notification.id)
-                  .then(({ error: readError }) => {
-                    if (readError) {
-                      setError("No se pudo marcar el aviso como leído.");
-                      return;
-                    }
-                    setCommercial((previous) =>
-                      previous.map((item) =>
-                        item.id === notification.id
-                          ? { ...item, is_read: true }
-                          : item,
-                      ),
-                    );
-                  });
-              }}
+              onClick={() => setOpen(false)}
             >
               <strong>{notification.title}</strong>
-              <p>{notification.message}</p>
+              <p>{commercialNotificationMessage(notification)}</p>
             </Link>
           ))}
           {feed?.isAdministration && (

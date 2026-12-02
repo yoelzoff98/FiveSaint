@@ -44,9 +44,15 @@ export async function getOrderRequests(status="pending",page=1,requestId?:string
 
 export async function getRequestNotifications() {
  const ctx=await requireCommercialUser();
- const {data,error,count}=await createSupabaseAdminClient().from("order_request_notifications")
- .select("id,request_id,event,title,message,is_read,created_at,order_requests(budget_id)",{count:"exact"})
- .eq("recipient_user_id",ctx.user!.id).eq("is_read",false).order("created_at",{ascending:false}).limit(8);
+ const db=createSupabaseAdminClient();
+ const [{data,error},{count,error:countError}]=await Promise.all([
+   db.from("order_request_notifications")
+     .select("id,request_id,event,title,message,is_read,created_at,order_requests(budget_id)")
+     .eq("recipient_user_id",ctx.user!.id).order("created_at",{ascending:false}).limit(8),
+   db.from("order_request_notifications").select("id",{count:"exact",head:true})
+     .eq("recipient_user_id",ctx.user!.id).eq("is_read",false),
+ ]);
+ if(countError) throw new Error(countError.message);
  if(error) throw new Error(error.message);
  return {data:data||[],count:count||0,userId:ctx.user!.id,isAdministration:ctx.isAdmin||ctx.isAdministration};
 }
@@ -54,5 +60,14 @@ export async function getRequestNotifications() {
 export async function markRequestNotificationRead(id:string) {
  const ctx=await requireCommercialUser();
  const {error}=await createSupabaseAdminClient().from("order_request_notifications").update({is_read:true}).eq("id",id).eq("recipient_user_id",ctx.user!.id);
+ if(error) throw new Error(error.message);
+}
+
+export async function markRequestNotificationsRead(ids:string[]) {
+ const ctx=await requireCommercialUser();
+ if(!ids.length) return;
+ if(ids.length>8) throw new Error("Demasiados avisos.");
+ const {error}=await createSupabaseAdminClient().from("order_request_notifications")
+   .update({is_read:true}).in("id",ids).eq("recipient_user_id",ctx.user!.id);
  if(error) throw new Error(error.message);
 }
