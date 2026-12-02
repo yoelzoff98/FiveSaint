@@ -4,7 +4,7 @@ import type {DistributorSale} from "@/lib/distributor-sales";
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
-import { Briefcase, FileText, CheckCircle, Percent, DollarSign, Calendar, Store, Building2 } from "lucide-react";
+import { Briefcase, FileText, Percent, DollarSign, Calendar, Store, Building2 } from "lucide-react";
 
 interface ClientRef {
   name: string;
@@ -12,7 +12,7 @@ interface ClientRef {
   status?: string;
 }
 
-interface Budget {
+export interface Budget {
   id: string;
   client_id?: string;
   budget_number: number;
@@ -24,10 +24,13 @@ interface Budget {
   clients: ClientRef | null;
 }
 
-interface Order {
+export interface Order {
   id: string;
   client_id?: string;
   order_number: number;
+  budget_id?: string | null;
+  accepted_at?: string | null;
+  commercial_approval_status?: string;
   total_amount: number;
   status: string;
   sale_channel?: string | null;
@@ -52,35 +55,25 @@ interface SellerPerformanceClientProps {
   distributorSales: DistributorSale[];
 }
 
-export function SellerPerformanceClient({ seller, budgets, orders, distributorSales }: SellerPerformanceClientProps) {
+export function SellerPerformanceClient({ budgets, orders, distributorSales }: SellerPerformanceClientProps) {
   const [commissionRate, setCommissionRate] = useState<number>(5);
   const [selectedPeriod, setSelectedPeriod] = useState<string>("this_month");
 
-  // Helper para identificar venta por distribuidor consultando canal persistido
-  const isDistributorSale = (item: Budget | Order) => {
-    if (item.sale_channel === "distributor" || item.order_type === "distributor_sale") return true;
-    if (item.sale_channel === "direct") return false;
-    return item.status === "distributor_sale";
-  };
-
-  // Filtrar presupuestos según el período seleccionado
-  const filteredBudgets = budgets.filter((b) => {
+  // Los períodos comerciales se interpretan siempre en la zona horaria de Argentina.
+  const inPeriod = (value: string) => {
     if (selectedPeriod === "all") return true;
-    const date = new Date(b.created_at);
-    const now = new Date();
-
-    if (selectedPeriod === "this_month") {
-      return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
-    }
-    if (selectedPeriod === "last_month") {
-      const lastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-      return date.getMonth() === lastMonth.getMonth() && date.getFullYear() === lastMonth.getFullYear();
-    }
-    if (selectedPeriod === "this_year") {
-      return date.getFullYear() === now.getFullYear();
-    }
-    return true;
-  });
+    const parts = (date: Date) => new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "numeric",
+    }).formatToParts(date);
+    const date = parts(new Date(value));
+    const now = parts(new Date());
+    const year = Number(now.find(p => p.type === "year")!.value);
+    const month = Number(now.find(p => p.type === "month")!.value);
+    const target = new Date(Date.UTC(year, month - (selectedPeriod === "last_month" ? 2 : 1), 1));
+    return Number(date.find(p => p.type === "year")!.value) === target.getUTCFullYear()
+      && (selectedPeriod === "this_year" || Number(date.find(p => p.type === "month")!.value) === target.getUTCMonth() + 1);
+  };
+  const filteredBudgets = budgets.filter(b => inPeriod(b.created_at));
 
   // Métricas de presupuestos y clientes cotizados
   const totalBudgets = filteredBudgets.length;
@@ -91,15 +84,17 @@ export function SellerPerformanceClient({ seller, budgets, orders, distributorSa
   );
   const totalQuotedClients = quotedClientsSet.size;
 
-  const directSalesBudgets = filteredBudgets.filter(b=>b.status==="converted"&&!isDistributorSale(b));
-  const distributorSalesBudgets = distributorSales.filter(sale=>{
-    if(selectedPeriod==="all")return true;
-    const date=new Date(sale.created_at),now=new Date();
-    if(selectedPeriod==="this_year")return date.getFullYear()===now.getFullYear();
-    const month=selectedPeriod==="last_month"?new Date(now.getFullYear(),now.getMonth()-1,1):now;
-    return date.getFullYear()===month.getFullYear()&&date.getMonth()===month.getMonth();
-  });
-  const convertedBudgets = [...directSalesBudgets,...distributorSalesBudgets].sort((a,b)=>b.created_at.localeCompare(a.created_at));
+  // Cada pedido aporta su importe real, también en conversiones parciales.
+  // Los pedidos históricos anteriores a la aprobación usan su fecha de creación.
+  const directSalesBudgets = orders
+    .filter(order => order.status !== "cancelled"
+      && ["approved", "legacy"].includes(order.commercial_approval_status || "legacy")
+      && order.sale_channel !== "distributor" && order.order_type !== "distributor_sale")
+    .map(order => ({...order, order_id: order.id, created_at: order.accepted_at || order.created_at}))
+    .filter(order => inPeriod(order.created_at));
+  const distributorSalesBudgets = distributorSales.filter(sale => inPeriod(sale.created_at));
+  const convertedBudgets = [...directSalesBudgets, ...distributorSalesBudgets]
+    .sort((a, b) => b.created_at.localeCompare(a.created_at));
   const totalClosedCount = convertedBudgets.length;
 
   // Clientes únicos que concretaron compra (conversión real por cliente)
@@ -158,6 +153,7 @@ export function SellerPerformanceClient({ seller, budgets, orders, distributorSa
           ))}
         </div>
       </div>
+      <p className="text-xs text-stone-500">Presupuestos por fecha de creación; ventas directas por fecha de aceptación del pedido.</p>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Columna Izquierda: Métricas Globales */}
@@ -242,8 +238,8 @@ export function SellerPerformanceClient({ seller, budgets, orders, distributorSa
               <table className="w-full text-left border-collapse text-sm">
                 <thead>
                   <tr className="bg-stone-50 text-stone-600 border-b border-stone-200 text-xs font-semibold uppercase tracking-wider">
-                    <th className="px-4 py-3">Presupuesto</th>
-                    <th className="px-4 py-3">Fecha</th>
+                    <th className="px-4 py-3">Operación</th>
+                    <th className="px-4 py-3">Fecha de venta</th>
                     <th className="px-4 py-3">Cliente</th>
                     <th className="px-4 py-3">Canal de Venta</th>
                     <th className="px-4 py-3 text-right">Monto</th>
@@ -255,7 +251,7 @@ export function SellerPerformanceClient({ seller, budgets, orders, distributorSa
                     return (
                       <tr key={b.id} className="hover:bg-stone-50/50">
                         <td className="px-4 py-3 font-mono text-stone-900 font-bold">
-                          {"order_id" in b && b.order_id ? `Pedido #${b.order_number}` : `FS-P-${b.budget_number}`}
+                          {"order_id" in b && b.order_id ? `Pedido #${b.order_number}` : `FS-P-${"budget_number" in b ? b.budget_number : ""}`}
                         </td>
                         <td className="px-4 py-3 text-stone-500 text-xs">
                           {new Date(b.created_at).toLocaleDateString("es-AR")}
@@ -286,7 +282,7 @@ export function SellerPerformanceClient({ seller, budgets, orders, distributorSa
                   {totalClosedCount === 0 && (
                     <tr>
                       <td colSpan={5} className="px-4 py-6 text-center text-stone-500 italic">
-                        No hay cotizaciones cerradas en este período.
+                        No hay ventas cerradas en este período.
                       </td>
                     </tr>
                   )}
